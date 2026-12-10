@@ -1,3 +1,4 @@
+from contextlib import closing
 import hashlib
 import logging
 import math
@@ -47,7 +48,7 @@ def process_document(doc_id, kb):
                 return
             if old and old.get("status")=="processing":
                 raise ValueError("Publication already being processed")
-            with s3_client(cfg) as s3:
+            with closing(s3_client(cfg)) as s3:
                 body = s3.get_object(Bucket=record["bucket"],Key=record["storage_key"])["Body"]
                 try:
                     data = body.read(25*1024*1024+1)
