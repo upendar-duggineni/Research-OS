@@ -23,12 +23,33 @@ def assemble(records):
 
 def ask(question, knowledge_base_id, document_ids=None):
     cfg = dotenv_values(Path(__file__).resolve().parents[1]/".env")
-    client = genai.Client(api_key=cfg["GEMINI_API_KEY"])
-    model = cfg.get("GEMINI_MODEL") or "gemini-2.5-flash"
-    def call(instruction, data):
-        response = client.models.generate_content(model=model,contents=json.dumps(data,ensure_ascii=False),
-            config=types.GenerateContentConfig(system_instruction=instruction,response_mime_type="application/json",temperature=0))
-        return json.loads(response.text)
+    provider = (cfg.get("LLM_PROVIDER") or "gemini").lower()
+    if provider == "anthropic":
+        from anthropic import Anthropic
+        client = Anthropic(api_key=cfg["ANTHROPIC_API_KEY"],timeout=90.0,max_retries=2)
+        model = cfg.get("ANTHROPIC_MODEL")
+        if not model: raise ValueError("Set ANTHROPIC_MODEL to an available model ID")
+        def call(instruction, data):
+            response = client.messages.create(model=model,max_tokens=4096,temperature=0,
+                system=instruction+" Return only a valid JSON object without Markdown.",
+                messages=[{"role":"user","content":json.dumps(data,ensure_ascii=False)}])
+            if response.stop_reason != "end_turn":
+                raise RuntimeError("Anthropic response incomplete")
+            raw = "".join(b.text for b in response.content if b.type=="text").strip()
+            if raw.startswith("```"):
+                raw = re.sub(r"^\x60{3}(?:json)?\s*|\s*\x60{3}$","",raw)
+            result = json.loads(raw)
+            if not isinstance(result,dict): raise ValueError("Expected JSON object")
+            return result
+    elif provider == "gemini":
+        client = genai.Client(api_key=cfg["GEMINI_API_KEY"])
+        model = cfg.get("GEMINI_MODEL") or "gemini-2.5-flash"
+        def call(instruction, data):
+            response = client.models.generate_content(model=model,contents=json.dumps(data,ensure_ascii=False),
+                config=types.GenerateContentConfig(system_instruction=instruction,response_mime_type="application/json",temperature=0))
+            return json.loads(response.text)
+    else:
+        raise ValueError("Unsupported LLM_PROVIDER")
     def abstain():
         return {"status":"insufficient_evidence","answer":"Insufficient verified evidence in the selected knowledge base.","claims":[]}
     records = retrieve(question,knowledge_base_id,limit=12,document_ids=document_ids)
