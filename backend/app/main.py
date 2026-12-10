@@ -1,3 +1,4 @@
+from contextlib import closing
 from pathlib import Path
 from typing import Literal
 import logging
@@ -52,7 +53,7 @@ def original(doc_id: str, knowledge_base_id: str, db=Depends(get_db)):
         raise HTTPException(404,"Publication not found")
     if p.get("storage_provider") == "s3":
         try:
-            with s3_client(dotenv_values(BASE / ".env")) as s3:
+            with closing(s3_client(dotenv_values(BASE / ".env"))) as s3:
                 url = s3.generate_presigned_url("get_object", Params={"Bucket":p["bucket"],"Key":p["storage_key"],"ResponseContentType":"application/pdf","ResponseContentDisposition":"inline"}, ExpiresIn=900)
             return RedirectResponse(url)
         except Exception:
