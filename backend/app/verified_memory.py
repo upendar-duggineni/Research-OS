@@ -32,6 +32,11 @@ def resolve(db, entry, kb, document_ids=None):
     return {"id":section["_id"],"text":section["text"],"document_id":doc,
             "title":pub.get("title"),"filename":pub["filename"],"page":section["page_start"]}
 
+def cosine(a,b):
+    if len(a)!=len(b) or not a: return 0.0
+    denominator = math.sqrt(sum(x*x for x in a)*sum(x*x for x in b))
+    return sum(x*y for x,y in zip(a,b))/denominator if denominator else 0.0
+
 class VerifiedMemory:
     def __init__(self, cfg):
         self.cfg = cfg
@@ -59,7 +64,7 @@ class VerifiedMemory:
         entries = self.db.verified_knowledge.aggregate([
             {"$vectorSearch":{"index":INDEX,"path":"embedding","queryVector":self.embed(question),
                 "numCandidates":100,"limit":8,"filter":scope}},
-            {"$match":scope},{"$project":{"embedding":0}}])
+            {"$match":dict(scope,embedding_dimensions=self.dims)},{"$project":{"embedding":0}}])
         sources = {}
         for entry in entries:
             source = resolve(self.db,entry,kb,document_ids)
@@ -67,7 +72,7 @@ class VerifiedMemory:
                 sources.setdefault(source["id"],source)
         return list(sources.values())[:4]
 
-    def store(self, claims, kb, document_ids=None):
+    def store(self, claims, kb, document_ids=None, equivalent=None):
         count = 0
         for c in claims:
             doc = c["citation"]["document_id"]
@@ -88,8 +93,18 @@ class VerifiedMemory:
             key = digest(repr((kb,doc,c["source_id"],entry["source_hash"],norm(c["claim"]),norm(c["quote"]),VERSION,self.model,self.dims)))
             if self.db.verified_knowledge.find_one({"_id":key},{"_id":1}):
                 continue
-            entry.update(embedding=self.embed(c["claim"]),citation={k:source[k] for k in ("document_id","title","filename","page")},
+            vector = self.embed(c["claim"])
+            if equivalent is not None:
+                candidates = self.db.verified_knowledge.find({k:entry[k] for k in ("knowledge_base_id","document_id","source_id","source_hash","verification_version","embedding_model","embedding_dimensions")}).limit(30)
+                duplicate = False
+                for old in candidates:
+                    if norm(old["quote"]) != norm(entry["quote"]): continue
+                    if cosine(vector,old.get("embedding",[])) >= 0.95 and equivalent(entry["claim"],old["claim"],entry["quote"]):
+                        duplicate = True
+                        break
+                if duplicate: continue
+            entry.update(embedding=vector,citation={k:source[k] for k in ("document_id","title","filename","page")},
                          created_at=datetime.now(timezone.utc))
-            self.db.verified_knowledge.update_one({"_id":key},{"$setOnInsert":entry},upsert=True)
-            count += 1
+            result = self.db.verified_knowledge.update_one({"_id":key},{"$setOnInsert":entry},upsert=True)
+            count += int(result.upserted_id is not None)
         return count
