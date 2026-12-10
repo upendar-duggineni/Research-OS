@@ -117,3 +117,10 @@ def retry_document(doc_id: str, knowledge_base_id: str, background_tasks: Backgr
     if record["processing_status"] in ("pending","failed"):
         background_tasks.add_task(process_document,doc_id,knowledge_base_id)
     return public_record(record)
+
+@app.post("/ingestion/initialize")
+def initialize_ingestion(db=Depends(get_db)):
+    cfg = dotenv_values(BASE / ".env")
+    kb = cfg.get("KNOWLEDGE_BASE_ID") or "research_kb"
+    db.knowledge_bases.update_one({"_id":kb},{"$setOnInsert":{"name":"Research Library"}},upsert=True)
+    return {"id":kb}
