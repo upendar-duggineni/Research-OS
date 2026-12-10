@@ -1,5 +1,6 @@
 import json
 import re
+import unicodedata
 from pathlib import Path
 from dotenv import dotenv_values
 from google import genai
@@ -9,6 +10,8 @@ from .query_agent import plan_queries, planned_retrieve
 from .verified_memory import VerifiedMemory
 
 def normalize(s):
+    s = unicodedata.normalize("NFKC", s).replace("\u00ad", "")
+    s = re.sub(r"(?<=\w)-[ \t]*\r?\n[ \t]*(?=[a-z])", "", s)
     return " ".join(s.split())
 
 def quote_matches(quote, source):
@@ -36,7 +39,7 @@ def verify_or_repair(question, claim, quote, source, call, rules, trace):
         else:
             reason = "invalid claim or quotation not found in source"
         if attempt == 0:
-            repaired = call(rules+"Repair the claim using only the original source. Remove unsupported details or select a longer contiguous verbatim quotation that supports every detail. Preserve scientific scope and qualifiers; do not add new findings. Return JSON with claim and quote strings, or empty strings if impossible.",
+            repaired = call(rules+"Repair the claim using only the original source. Prefer preserving the complete original claim by selecting a longer contiguous verbatim quotation, including the named subject and every listed item. Copy the source exactly, including intervening text and line breaks. Never omit essential list items merely to make a quotation match. If necessary remove unsupported details. Preserve scientific scope and qualifiers; do not add new findings. Return JSON with claim and quote strings, or empty strings if impossible.",
                 {"question":question,"claim":claim,"quote":quote,"reason":reason,"source":source["text"]})
             if not isinstance(repaired,dict):
                 return None
@@ -149,7 +152,7 @@ def answer_sources(question,sources,call,rules,trace,abstain):
     if not isinstance(ids,list): return abstain("invalid_rank_ids")
     selected = {i:by_id[i] for i in ids[:6] if isinstance(i,str) and i in by_id}
     if not selected: return abstain("no_valid_ranked_sources")
-    draft = call(rules+"Answer the question with concise, nonredundant atomic claims directly relevant to the question. Quotes must include all entities and relationships asserted by the claim; avoid incomplete sentence fragments. Return JSON object with claims array of at most 6 essential claims; each item has claim, source_id, quote. Each claim must be fully supported by one contiguous verbatim quote from that source. If evidence is insufficient return empty claims. No external knowledge.",{"question":question,"sources":list(selected.values())})
+    draft = call(rules+"Answer the question with concise, nonredundant atomic claims directly relevant to the question. Quotes must include the named subject and all entities and relationships asserted by the claim; copy complete contiguous sentences exactly, including intervening text and line breaks. For classification questions prioritize the complete classification and omit unrelated background claims. Avoid incomplete sentence fragments. Return JSON object with claims array of at most 6 essential claims; each item has claim, source_id, quote. Each claim must be fully supported by one contiguous verbatim quote from that source. If evidence is insufficient return empty claims. No external knowledge.",{"question":question,"sources":list(selected.values())})
     claims = draft.get("claims",[])
     trace("generation",claims=claims)
     if not isinstance(claims,list) or not claims or len(claims)>12: return abstain("invalid_or_empty_claims")
