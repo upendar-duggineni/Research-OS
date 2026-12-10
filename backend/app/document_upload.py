@@ -57,4 +57,5 @@ def public_record(record):
     return {"id":record["_id"], "filename":record["filename"], "pages":record["pages"],
             "size_bytes":record["size_bytes"], "status":record["status"],
             "processing_status":record["processing_status"],
+            "embedded_chunks":record.get("embedded_chunks",0), "total_chunks":record.get("total_chunks",0), "error":record.get("error"),
             "uploaded_at":record["uploaded_at"].isoformat()}
