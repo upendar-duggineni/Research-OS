@@ -5,6 +5,7 @@ from dotenv import dotenv_values
 from google import genai
 from google.genai import types
 from .retrieval import retrieve
+from .query_agent import plan_queries, planned_retrieve
 
 def normalize(s):
     return " ".join(s.split())
@@ -21,7 +22,7 @@ def assemble(records):
                 "title":c["publication_title"],"filename":c["filename"],"page":c["page_start"]}
     return list(sources.values())
 
-def ask(question, knowledge_base_id, document_ids=None, debug=False):
+def ask(question, knowledge_base_id, document_ids=None, debug=False, use_agent=True):
     cfg = dotenv_values(Path(__file__).resolve().parents[1]/".env")
     provider = (cfg.get("LLM_PROVIDER") or "gemini").lower()
     if provider == "anthropic":
@@ -63,7 +64,12 @@ def ask(question, knowledge_base_id, document_ids=None, debug=False):
     def abstain(reason):
         trace("abstain",reason=reason)
         return {"status":"insufficient_evidence","answer":"Insufficient verified evidence in the selected knowledge base.","claims":[]}
-    records = retrieve(question,knowledge_base_id,limit=12,document_ids=document_ids)
+    if use_agent:
+        plan = plan_queries(question, call)
+        trace("query_plan", **plan)
+        records = planned_retrieve(plan, knowledge_base_id, limit=12, document_ids=document_ids)
+    else:
+        records = retrieve(question,knowledge_base_id,limit=12,document_ids=document_ids)
     sources = assemble(records)
     trace("retrieval",chunks=len(records),parents=len(sources),provider=provider,model=model)
     if not sources: return abstain("no_sources")
