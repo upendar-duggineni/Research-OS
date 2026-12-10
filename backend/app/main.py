@@ -1,13 +1,14 @@
 from pathlib import Path
 from typing import Literal
 import logging
-from fastapi import FastAPI, HTTPException, Depends
+from fastapi import FastAPI, HTTPException, Depends, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from dotenv import dotenv_values
 from pymongo import MongoClient
 from .scientific_qa import ask
+from .document_upload import store_pdf, public_record, MAX_BYTES
 
 BASE = Path(__file__).resolve().parents[1]
 app = FastAPI(title="ResearchOS", version="0.4.0")
@@ -78,3 +79,19 @@ def chat(body: Question, db=Depends(get_db)):
     except Exception:
         log.exception("Scientific QA failed")
         raise HTTPException(502,"Question answering failed; check backend configuration and provider availability")
+
+@app.post("/documents/upload")
+def upload_document(knowledge_base_id: str = Form(...), file: UploadFile = File(...), db=Depends(get_db)):
+    try:
+        data = file.file.read(MAX_BYTES + 1)
+        if len(data) > MAX_BYTES:
+            raise HTTPException(413, "Maximum PDF size is 25 MB")
+        return store_pdf(db, knowledge_base_id, file.filename, data)
+    finally:
+        file.file.close()
+
+@app.get("/documents")
+def uploaded_documents(knowledge_base_id: str, db=Depends(get_db)):
+    if not db.knowledge_bases.find_one({"_id":knowledge_base_id}):
+        raise HTTPException(404,"Knowledge base not found")
+    return [public_record(d) for d in db.document_uploads.find({"knowledge_base_id":knowledge_base_id}).sort("uploaded_at",-1)]
