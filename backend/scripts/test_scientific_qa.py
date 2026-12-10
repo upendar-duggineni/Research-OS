@@ -7,4 +7,4 @@ if __name__ == "__main__":
     parser.add_argument("question")
     parser.add_argument("--kb",default="cardiovascular_kb_001")
     args = parser.parse_args()
-    print(json.dumps(ask(args.question,args.kb),ensure_ascii=False,indent=2))
+    print(json.dumps(ask(args.question,args.kb,debug=args.debug),ensure_ascii=False,indent=2))
