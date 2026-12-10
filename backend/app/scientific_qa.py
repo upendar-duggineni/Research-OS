@@ -30,11 +30,17 @@ def ask(question, knowledge_base_id, document_ids=None, debug=False):
         model = cfg.get("ANTHROPIC_MODEL")
         if not model: raise ValueError("Set ANTHROPIC_MODEL to an available model ID")
         def call(instruction, data):
-            response = client.messages.create(model=model,max_tokens=4096,
-                system=instruction+" Return only a valid JSON object without Markdown.",
-                messages=[{"role":"user","content":json.dumps(data,ensure_ascii=False)}])
-            if response.stop_reason != "end_turn":
-                raise RuntimeError("Anthropic response incomplete")
+            for budget in (8192, 16384):
+                response = client.messages.create(model=model,max_tokens=budget,
+                    system=instruction+" Return only a valid JSON object without Markdown.",
+                    messages=[{"role":"user","content":json.dumps(data,ensure_ascii=False)}])
+                trace("anthropic_response",stop_reason=response.stop_reason,
+                    max_tokens=budget,input_tokens=response.usage.input_tokens,
+                    output_tokens=response.usage.output_tokens)
+                if response.stop_reason == "end_turn":
+                    break
+                if response.stop_reason != "max_tokens" or budget == 16384:
+                    raise RuntimeError(f"Anthropic response incomplete: {response.stop_reason}")
             raw = "".join(b.text for b in response.content if b.type=="text").strip()
             if raw.startswith("```"):
                 raw = re.sub(r"^\x60{3}(?:json)?\s*|\s*\x60{3}$","",raw)
@@ -69,7 +75,7 @@ def ask(question, knowledge_base_id, document_ids=None, debug=False):
     if not isinstance(ids,list): return abstain("invalid_rank_ids")
     selected = {i:by_id[i] for i in ids[:6] if isinstance(i,str) and i in by_id}
     if not selected: return abstain("no_valid_ranked_sources")
-    draft = call(rules+"Answer the question with concise, nonredundant atomic claims directly relevant to the question. Quotes must include all entities and relationships asserted by the claim; avoid incomplete sentence fragments. Return JSON object with claims array; each item has claim, source_id, quote. Each claim must be fully supported by one contiguous verbatim quote from that source. If evidence is insufficient return empty claims. No external knowledge.",{"question":question,"sources":list(selected.values())})
+    draft = call(rules+"Answer the question with concise, nonredundant atomic claims directly relevant to the question. Quotes must include all entities and relationships asserted by the claim; avoid incomplete sentence fragments. Return JSON object with claims array of at most 6 essential claims; each item has claim, source_id, quote. Each claim must be fully supported by one contiguous verbatim quote from that source. If evidence is insufficient return empty claims. No external knowledge.",{"question":question,"sources":list(selected.values())})
     claims = draft.get("claims",[])
     trace("generation",claims=claims)
     if not isinstance(claims,list) or not claims or len(claims)>12: return abstain("invalid_or_empty_claims")
