@@ -45,7 +45,8 @@ def verify_or_repair(question, claim, quote, source, call, rules, trace):
     return None
 
 def ask(question, knowledge_base_id, document_ids=None, debug=False, use_agent=True, use_memory=False, adaptive=False):
-    use_memory = use_memory or adaptive
+    use_memory = False  # V2 demo: V1 memory is not compatible
+    adaptive = False
     cfg = dotenv_values(Path(__file__).resolve().parents[1]/".env")
     provider = (cfg.get("LLM_PROVIDER") or "gemini").lower()
     if provider == "anthropic":
