@@ -69,23 +69,31 @@ def ask(question, knowledge_base_id, document_ids=None, debug=False):
     if not isinstance(ids,list): return abstain("invalid_rank_ids")
     selected = {i:by_id[i] for i in ids[:6] if isinstance(i,str) and i in by_id}
     if not selected: return abstain("no_valid_ranked_sources")
-    draft = call(rules+"Answer the question with atomic claims. Return JSON object with claims array; each item has claim, source_id, quote. Each claim must be fully supported by one contiguous verbatim quote from that source. If evidence is insufficient return empty claims. No external knowledge.",{"question":question,"sources":list(selected.values())})
+    draft = call(rules+"Answer the question with concise, nonredundant atomic claims directly relevant to the question. Quotes must include all entities and relationships asserted by the claim; avoid incomplete sentence fragments. Return JSON object with claims array; each item has claim, source_id, quote. Each claim must be fully supported by one contiguous verbatim quote from that source. If evidence is insufficient return empty claims. No external knowledge.",{"question":question,"sources":list(selected.values())})
     claims = draft.get("claims",[])
     trace("generation",claims=claims)
     if not isinstance(claims,list) or not claims or len(claims)>12: return abstain("invalid_or_empty_claims")
     verified = []
     for c in claims:
-        if not isinstance(c,dict): return abstain("invalid_claim_object")
+        if not isinstance(c,dict):
+            trace("claim_rejected",reason="invalid_claim_object")
+            continue
         sid,claim,quote = c.get("source_id"),c.get("claim"),c.get("quote")
-        if not isinstance(sid,str) or sid not in selected or not isinstance(claim,str) or not claim.strip(): return abstain("invalid_claim_or_source_id")
+        if not isinstance(sid,str) or sid not in selected or not isinstance(claim,str) or not claim.strip():
+            trace("claim_rejected",reason="invalid_claim_or_source_id")
+            continue
         source = selected[sid]
         if not quote_matches(quote,source["text"]):
             trace("quote_mismatch",source_id=sid,quote=quote,source_text=source["text"])
-            return abstain("quote_not_found")
+            continue
         verdict = call(rules+"Independently assess whether the quotation alone fully entails the claim and the claim directly addresses the question. Check numerical values, direction, causality, uncertainty and population. Reject partial support. Return JSON object with supported boolean.",{"question":question,"claim":claim,"quote":quote,"context":source["text"]})
         trace("semantic_verification",claim=claim,verdict=verdict)
-        if verdict.get("supported") is not True: return abstain("semantic_rejection")
+        if verdict.get("supported") is not True:
+            trace("claim_rejected",reason="semantic_rejection",claim=claim)
+            continue
         verified.append({"claim":claim,"quote":quote,"citation":{k:source[k] for k in ("document_id","title","filename","page")},"source_id":sid})
+    trace("verified_claims",accepted=len(verified),rejected=len(claims)-len(verified))
+    if not verified: return abstain("no_verified_claims")
     coverage = call(rules+"Determine whether the verified claims together directly and sufficiently answer all essential parts of the question without unsupported inference. Return JSON object with complete boolean.",{"question":question,"claims":verified})
     trace("coverage",verdict=coverage)
     if coverage.get("complete") is not True: return abstain("incomplete_answer")
