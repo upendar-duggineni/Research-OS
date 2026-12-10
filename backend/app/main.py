@@ -1,13 +1,14 @@
 from pathlib import Path
 from typing import Literal
 import logging
-from fastapi import FastAPI, HTTPException, Depends, UploadFile, File, Form
+from fastapi import FastAPI, HTTPException, Depends, UploadFile, File, Form, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from dotenv import dotenv_values
 from pymongo import MongoClient
 from .scientific_qa import ask
+from .s3_ingestion import process_document, s3_client
 from .document_upload import store_pdf, public_record, MAX_BYTES
 
 BASE = Path(__file__).resolve().parents[1]
@@ -47,7 +48,16 @@ def publications(knowledge_base_id: str, db=Depends(get_db)):
 @app.get("/publications/{doc_id}/file")
 def original(doc_id: str, knowledge_base_id: str, db=Depends(get_db)):
     p = db.publications_v2.find_one(dict(ready_scope(knowledge_base_id),_id=doc_id))
-    if not p or p.get("storage_provider") != "local":
+    if not p:
+        raise HTTPException(404,"Publication not found")
+    if p.get("storage_provider") == "s3":
+        try:
+            with s3_client(dotenv_values(BASE / ".env")) as s3:
+                url = s3.generate_presigned_url("get_object", Params={"Bucket":p["bucket"],"Key":p["storage_key"],"ResponseContentType":"application/pdf","ResponseContentDisposition":"inline"}, ExpiresIn=900)
+            return RedirectResponse(url)
+        except Exception:
+            raise HTTPException(502,"PDF storage unavailable")
+    if p.get("storage_provider") != "local":
         raise HTTPException(404,"Publication not found")
     path = BASE / "data" / p["_id"]
     if not path.is_file() or path.resolve().parent != (BASE / "data").resolve():
@@ -81,12 +91,15 @@ def chat(body: Question, db=Depends(get_db)):
         raise HTTPException(502,"Question answering failed; check backend configuration and provider availability")
 
 @app.post("/documents/upload")
-def upload_document(knowledge_base_id: str = Form(...), file: UploadFile = File(...), db=Depends(get_db)):
+def upload_document(background_tasks: BackgroundTasks, knowledge_base_id: str = Form(...), file: UploadFile = File(...), db=Depends(get_db)):
     try:
         data = file.file.read(MAX_BYTES + 1)
         if len(data) > MAX_BYTES:
             raise HTTPException(413, "Maximum PDF size is 25 MB")
-        return store_pdf(db, knowledge_base_id, file.filename, data)
+        record = store_pdf(db, knowledge_base_id, file.filename, data)
+        if record['processing_status'] in ('pending','failed'):
+            background_tasks.add_task(process_document, record['id'], knowledge_base_id)
+        return record
     finally:
         file.file.close()
 
@@ -95,3 +108,12 @@ def uploaded_documents(knowledge_base_id: str, db=Depends(get_db)):
     if not db.knowledge_bases.find_one({"_id":knowledge_base_id}):
         raise HTTPException(404,"Knowledge base not found")
     return [public_record(d) for d in db.document_uploads.find({"knowledge_base_id":knowledge_base_id}).sort("uploaded_at",-1)]
+
+@app.post("/documents/{doc_id}/process")
+def retry_document(doc_id: str, knowledge_base_id: str, background_tasks: BackgroundTasks, db=Depends(get_db)):
+    record = db.document_uploads.find_one({"_id":doc_id,"knowledge_base_id":knowledge_base_id})
+    if not record:
+        raise HTTPException(404,"Document not found")
+    if record["processing_status"] in ("pending","failed"):
+        background_tasks.add_task(process_document,doc_id,knowledge_base_id)
+    return public_record(record)
