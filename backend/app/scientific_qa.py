@@ -30,7 +30,7 @@ def ask(question, knowledge_base_id, document_ids=None):
         model = cfg.get("ANTHROPIC_MODEL")
         if not model: raise ValueError("Set ANTHROPIC_MODEL to an available model ID")
         def call(instruction, data):
-            response = client.messages.create(model=model,max_tokens=4096,temperature=0,
+            response = client.messages.create(model=model,max_tokens=4096,
                 system=instruction+" Return only a valid JSON object without Markdown.",
                 messages=[{"role":"user","content":json.dumps(data,ensure_ascii=False)}])
             if response.stop_reason != "end_turn":
