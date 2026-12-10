@@ -5,6 +5,8 @@ from pathlib import Path
 from time import perf_counter
 import fitz
 from app.scientific_extraction_v3 import extract_pdf
+from app.scientific_extraction_v31 import refine
+from copy import deepcopy
 
 def main():
     parser = argparse.ArgumentParser()
@@ -31,6 +33,11 @@ def main():
         prefix.with_suffix(".v3.txt").write_text("\n\n".join(f"=== PAGE {p['page']} ===\n{p['text']}" for p in pages),encoding="utf-8")
         prefix.with_suffix(".v3.json").write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding="utf-8")
         row = dict(filename=path.name,pages=len(pages),v2_words=sum(len(t.split()) for t in baseline),v3_words=sum(len(p["text"].split()) for p in pages),two_column_candidates=sum(p["layout"]=="two_column_candidate" for p in pages),duplicates_removed=sum(p["duplicates_removed"] for p in pages),empty_pages=sum(not p["text"] for p in pages),v2_seconds=round(v2_seconds,3),v3_seconds=round(v3_seconds,3))
+        refined = refine(deepcopy(result))
+        prefix.with_suffix(".v31.json").write_text(json.dumps(refined,ensure_ascii=False,indent=2),encoding="utf-8")
+        prefix.with_suffix(".v31.txt").write_text("\n\n".join(f"=== PAGE {p['page']} ===\n{p['text']}" for p in refined["pages"]),encoding="utf-8")
+        row["v31_words"] = sum(len(p["text"].split()) for p in refined["pages"])
+        row["v31_excluded_blocks"] = sum(len(p["excluded_block_ids"]) for p in refined["pages"])
         report.append(row)
         print(json.dumps(row))
     (args.output/"summary.json").write_text(json.dumps(report,indent=2),encoding="utf-8")
