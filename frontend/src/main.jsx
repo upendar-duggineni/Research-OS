@@ -12,7 +12,8 @@ const fileUrl=(id,kb,page)=>API+'/publications/'+encodeURIComponent(id)+'/file?k
 function DocumentDashboard({kb}){
  const [files,setFiles]=useState([]),[records,setRecords]=useState([]),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('');
  const refresh=()=>request('/documents?knowledge_base_id='+encodeURIComponent(kb)).then(setRecords);
- useEffect(()=>{refresh().catch(e=>setError(e.message))},[kb]);
+ useEffect(()=>{if(!kb)return;let active=true;const poll=()=>request('/documents?knowledge_base_id='+encodeURIComponent(kb)).then(d=>{if(active)setRecords(d)}).catch(e=>{if(active)setError(e.message)});poll();const timer=setInterval(poll,3000);return()=>{active=false;clearInterval(timer)}},[kb]);
+ async function process(d){try{await request('/documents/'+encodeURIComponent(d.id)+'/process?knowledge_base_id='+encodeURIComponent(kb),{method:'POST'});await refresh()}catch(e){setError(e.message)}}
  async function upload(e){
   e.preventDefault();if(!files.length||busy)return;
   setBusy(true);setError('');setMessage('');
@@ -32,8 +33,8 @@ function DocumentDashboard({kb}){
  return <section className="chat"><header><div><small>RESEARCH LIBRARY</small><h1>Document management</h1></div><button disabled={busy} onClick={()=>refresh().catch(e=>setError(e.message))}>Refresh</button></header>
  <div className="conversation"><form className="uploadpanel" onSubmit={upload}><h2>Upload research documents</h2><p>Choose PDF files to store in your research library. Maximum 25 MB per file.</p><input aria-label="Choose PDF files" type="file" accept=".pdf,application/pdf" multiple disabled={busy} onChange={e=>setFiles(Array.from(e.target.files))}/><button disabled={busy||!files.length||!kb}>{busy?'Uploading…':'Upload documents'}</button></form>
  {message&&<p role="status">{message}</p>}{error&&<p role="alert">{error}</p>}
- <h2>Uploaded documents ({records.length})</h2><p className="hint">Stored documents require processing before they can be used in the research assistant.</p>
- {records.map(d=><div className="uploadrecord" key={d.id}><strong>{d.filename}</strong><small>{d.pages} pages · {(d.size_bytes/1048576).toFixed(2)} MB · {new Date(d.uploaded_at).toLocaleString()}</small><span>Stored · {d.processing_status==='pending'?'Awaiting processing':d.processing_status}</span></div>)}
+ <h2>Uploaded documents ({records.length})</h2><p className="hint">New uploads are processed automatically. Ready documents are available in the research assistant.</p>
+ {records.map(d=><div className="uploadrecord" key={d.id}><strong>{d.filename}</strong><small>{d.pages} pages · {(d.size_bytes/1048576).toFixed(2)} MB · {new Date(d.uploaded_at).toLocaleString()}</small><span>Stored · {({pending:'Awaiting processing',extracting:'Extracting PDF text',chunking:'Creating research chunks',embedding:'Generating embeddings',ready:'Ready for research',failed:'Processing failed'})[d.processing_status]||d.processing_status}</span>{d.processing_status==='embedding'&&<><progress max={d.total_chunks||1} value={d.embedded_chunks}/><small>{d.embedded_chunks} / {d.total_chunks} passages processed</small></>}{d.error&&<p role="alert">{d.error}</p>}{['pending','failed'].includes(d.processing_status)&&<button onClick={()=>process(d)}>{d.processing_status==='failed'?'Retry processing':'Start processing'}</button>}</div>)}
  {!records.length&&<p>No uploaded documents yet.</p>}</div></section>
 }
 function App(){
@@ -48,6 +49,7 @@ function App(){
   request('/publications?knowledge_base_id='+encodeURIComponent(kb)).then(d=>{if(active)setDocs(d)}).catch(e=>{if(active)setError(e.message)}).finally(()=>{if(active)setLoading(false)});
   return ()=>{active=false};
  },[kb]);
+ useEffect(()=>{if(!kb)return;let active=true;const poll=()=>{request('/publications?knowledge_base_id='+encodeURIComponent(kb)).then(d=>{if(active)setDocs(d)}).catch(()=>{});request('/knowledge-bases').then(b=>{if(active)setBases(b)}).catch(()=>{})};poll();const timer=setInterval(poll,5000);return()=>{active=false;clearInterval(timer)}},[kb]);
  const ids=selected??docs.map(d=>d.id);
  async function submit(e){
   e.preventDefault();const q=question.trim();if(!q||busy||loading||!ids.length)return;
