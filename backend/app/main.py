@@ -23,7 +23,7 @@ def get_db():
 
 def ready_scope(kb):
     cfg = dotenv_values(BASE / ".env")
-    return {"knowledge_base_id":kb,"status":"ready","chunking_version":"research-v1",
+    return {"knowledge_base_id":kb,"status":"ready","chunking_version":"research-v2",
             "embedding_model":cfg.get("GEMINI_EMBEDDING_MODEL") or "gemini-embedding-2",
             "embedding_dimensions":int(cfg.get("EMBEDDING_DIMENSIONS") or 768)}
 
@@ -34,18 +34,18 @@ def health():
 @app.get("/knowledge-bases")
 def knowledge_bases(db=Depends(get_db)):
     return [{"id":k["_id"],"name":k.get("name",k["_id"]),
-             "publication_count":db.publications.count_documents(ready_scope(k["_id"]))}
+             "publication_count":db.publications_v2.count_documents(ready_scope(k["_id"]))}
             for k in db.knowledge_bases.find().sort("name",1)]
 
 @app.get("/publications")
 def publications(knowledge_base_id: str, db=Depends(get_db)):
     return [{"id":p["_id"],"title":p.get("title") or p["filename"],
              "filename":p["filename"],"pages":p["pages"],"chunk_count":p.get("chunk_count",0)}
-            for p in db.publications.find(ready_scope(knowledge_base_id)).sort("filename",1)]
+            for p in db.publications_v2.find(ready_scope(knowledge_base_id)).sort("filename",1)]
 
 @app.get("/publications/{doc_id}/file")
 def original(doc_id: str, knowledge_base_id: str, db=Depends(get_db)):
-    p = db.publications.find_one(dict(ready_scope(knowledge_base_id),_id=doc_id))
+    p = db.publications_v2.find_one(dict(ready_scope(knowledge_base_id),_id=doc_id))
     if not p or p.get("storage_provider") != "local":
         raise HTTPException(404,"Publication not found")
     path = BASE / "data" / p["_id"]
@@ -57,7 +57,7 @@ class Question(BaseModel):
     question: str = Field(min_length=1,max_length=4000)
     knowledge_base_id: str = Field(min_length=1,max_length=200)
     document_ids: list[str] | None = Field(default=None,max_length=200)
-    mode: Literal["hybrid","memory","adaptive"] = "memory"
+    mode: Literal["hybrid","memory","adaptive"] = "hybrid"
 
 @app.post("/chat")
 def chat(body: Question, db=Depends(get_db)):
@@ -70,11 +70,11 @@ def chat(body: Question, db=Depends(get_db)):
         ids = set(body.document_ids)
         if not ids:
             raise HTTPException(422,"Select at least one publication")
-        if db.publications.count_documents(dict(ready_scope(body.knowledge_base_id),_id={"$in":list(ids)})) != len(ids):
+        if db.publications_v2.count_documents(dict(ready_scope(body.knowledge_base_id),_id={"$in":list(ids)})) != len(ids):
             raise HTTPException(422,"Invalid publication selection")
     try:
         return ask(question,body.knowledge_base_id,document_ids=body.document_ids,
-                   use_memory=body.mode=="memory",adaptive=body.mode=="adaptive")
+                   use_memory=False,adaptive=False)
     except Exception:
         log.exception("Scientific QA failed")
         raise HTTPException(502,"Question answering failed; check backend configuration and provider availability")
