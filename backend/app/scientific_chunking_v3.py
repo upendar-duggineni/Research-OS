@@ -68,8 +68,9 @@ def build_chunks(document, document_id=None):
                 seen = set()
                 def add(kind,x,y):
                     value = body[x:y]
-                    if not value or value in seen: return
-                    seen.add(value)
+                    key = (kind,x,y)
+                    if not value or key in seen: return
+                    seen.add(key)
                     refs,flags = provenance(a+x,a+y)
                     chunks.append({"id":f"{pid}:{kind}:{x}:{y}","parent_id":pid,"document_id":document_id,"section":heading,"kind":kind,"text":value,"start":x,"end":y,"sources":refs,"flags":flags,"version":VERSION})
                 if run[0]["kind"]=="caption" and len(body.split())<=250:
