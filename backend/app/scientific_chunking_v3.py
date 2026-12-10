@@ -2,7 +2,7 @@
 import hashlib
 import re
 
-VERSION = "research-v3-preview"
+VERSION = "research-v3-refined-preview"
 NON_EVIDENCE = re.compile(r"^(?:\d+(?:\.\d+)*\.?\s+)?(?:references|bibliography|acknowledg(?:e)?ments|data availability)$",re.I)
 SIGNAL = re.compile(r"\b(?:significantly|associated with|increased|decreased|inhibited|reduced|knockdown|hazard ratio|odds ratio|confidence interval)\b|\bp\s*[<=>]\s*0?\.\d+",re.I)
 
@@ -32,10 +32,20 @@ def build_chunks(document, document_id=None):
             deferred.extend(dict(p,reason="non_evidence_section",section=heading) for p in section["paragraphs"])
             continue
         runs, run = [], []
-        for p in section["paragraphs"]:
+        paragraphs = section["paragraphs"]
+        for i,p in enumerate(paragraphs):
             if p["kind"]=="review":
                 deferred.append(dict(p,reason="uncertain_fragment",section=heading))
-                if run: runs.append(run); run=[]
+                # Bridge only tiny nonnumeric fragments between same-page prose.
+                following = paragraphs[i+1] if i+1<len(paragraphs) else None
+                pages = lambda q: {s["page"] for s in q["sources"]}
+                bridge = (run and following and following["kind"]=="body"
+                          and len(p["text"].split())<=3 and not re.search(r"\\d|[=<>%≤≥]",p["text"])
+                          and bool(pages(run[-1]) & pages(p) & pages(following))
+                          and sum(len(q["text"].split()) for q in run)<120)
+                if bridge:
+                    run[-1] = dict(run[-1],flags=sorted(set(run[-1].get("flags",[])+["deferred_gap_review"])))
+                elif run: runs.append(run); run=[]
             elif p["kind"]=="caption":
                 if run: runs.append(run); run=[]
                 runs.append([p])
