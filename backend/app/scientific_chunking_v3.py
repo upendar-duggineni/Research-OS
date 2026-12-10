@@ -1,0 +1,85 @@
+"""Offline hierarchical chunks with parent-relative offsets and block provenance."""
+import hashlib
+import re
+
+VERSION = "research-v3-preview"
+NON_EVIDENCE = re.compile(r"^(?:\d+(?:\.\d+)*\.?\s+)?(?:references|bibliography|acknowledg(?:e)?ments|data availability)$",re.I)
+SIGNAL = re.compile(r"\b(?:significantly|associated with|increased|decreased|inhibited|reduced|knockdown|hazard ratio|odds ratio|confidence interval)\b|\bp\s*[<=>]\s*0?\.\d+",re.I)
+
+def spans(text, target, maximum, minimum):
+    """Partition words, preferring sentence boundaries; never discard a tail."""
+    words = list(re.finditer(r"\S+",text))
+    i = 0
+    while i < len(words):
+        end = min(i+target,len(words))
+        cap = min(i+maximum,len(words))
+        if len(words)-end < minimum and len(words)<=cap:
+            end = len(words)
+        elif end < len(words):
+            candidates = [j for j in range(i+minimum,cap+1) if re.search(r"[.!?][)\]”\"']?$",words[j-1].group())]
+            if candidates:
+                end = min(candidates,key=lambda j:abs(j-end))
+        yield words[i].start(),words[end-1].end()
+        i = end
+
+def build_chunks(document, document_id=None):
+    if document_id is None:
+        document_id = hashlib.sha256(document["filename"].encode()).hexdigest()
+    parents, chunks, deferred = [], [], []
+    for si,section in enumerate(document["sections"]):
+        heading = section["heading"]
+        if NON_EVIDENCE.fullmatch(heading):
+            deferred.extend(dict(p,reason="non_evidence_section",section=heading) for p in section["paragraphs"])
+            continue
+        runs, run = [], []
+        for p in section["paragraphs"]:
+            if p["kind"]=="review":
+                deferred.append(dict(p,reason="uncertain_fragment",section=heading))
+                if run: runs.append(run); run=[]
+            elif p["kind"]=="caption":
+                if run: runs.append(run); run=[]
+                runs.append([p])
+            else:
+                run.append(p)
+        if run: runs.append(run)
+        for ri,run in enumerate(runs):
+            text = ""
+            mapping = []
+            for p in run:
+                if text: text += "\n\n"
+                start = len(text)
+                text += p["text"]
+                mapping.append((start,len(text),p["sources"],p.get("flags",[])))
+            for pi,(a,b) in enumerate(spans(text,750,1000,500)):
+                pid = f"{document_id}:v3:{si}:{ri}:{pi}"
+                body = text[a:b]
+                def provenance(x,y):
+                    refs = {}
+                    flags = set()
+                    for lo,hi,sources,f in mapping:
+                        if lo<y and hi>x:
+                            flags.update(f)
+                            for s in sources:
+                                refs[s["block_id"]] = {k:s[k] for k in ("page","block_id","bbox")}
+                    return list(refs.values()),sorted(flags)
+                refs,flags = provenance(a,b)
+                parent = {"id":pid,"document_id":document_id,"section":heading,"text":body,"sources":refs,"flags":flags,"version":VERSION}
+                parents.append(parent)
+                seen = set()
+                def add(kind,x,y):
+                    value = body[x:y]
+                    if not value or value in seen: return
+                    seen.add(value)
+                    refs,flags = provenance(a+x,a+y)
+                    chunks.append({"id":f"{pid}:{kind}:{x}:{y}","parent_id":pid,"document_id":document_id,"section":heading,"kind":kind,"text":value,"start":x,"end":y,"sources":refs,"flags":flags,"version":VERSION})
+                if run[0]["kind"]=="caption" and len(body.split())<=250:
+                    add("caption",0,len(body))
+                else:
+                    for x,y in spans(body,180,250,120):
+                        add("child",x,y)
+                        # Select at most one evidence-rich micro span per child.
+                        candidates = [(u,v) for u,v in spans(body[x:y],70,100,40) if 40<=len(body[x+u:x+v].split())<=100 and SIGNAL.search(body[x+u:x+v])]
+                        if candidates and y-x>candidates[0][1]-candidates[0][0]:
+                            u,v = candidates[0]
+                            add("micro",x+u,x+v)
+    return {"version":VERSION,"document_id":document_id,"parents":parents,"chunks":chunks,"deferred":deferred}
