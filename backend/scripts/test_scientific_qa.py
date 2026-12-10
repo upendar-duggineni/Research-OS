@@ -8,5 +8,8 @@ if __name__ == "__main__":
     parser.add_argument("--kb", default="cardiovascular_kb_001")
     parser.add_argument("--debug", action="store_true")
     parser.add_argument("--baseline", action="store_true")
+    parser.add_argument('--memory', action='store_true')
     args = parser.parse_args()
-    print(json.dumps(ask(args.question, args.kb, debug=args.debug, use_agent=not args.baseline), ensure_ascii=False, indent=2))
+    if args.baseline and args.memory:
+        parser.error('--baseline and --memory are mutually exclusive')
+    print(json.dumps(ask(args.question, args.kb, debug=args.debug, use_agent=not args.baseline, use_memory=args.memory), ensure_ascii=False, indent=2))
