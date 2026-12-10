@@ -125,3 +125,16 @@ def initialize_ingestion(db=Depends(get_db)):
     kb = cfg.get("KNOWLEDGE_BASE_ID") or "research_kb"
     db.knowledge_bases.update_one({"_id":kb},{"$setOnInsert":{"name":"Research Library"}},upsert=True)
     return {"id":kb}
+
+@app.get("/documents/{doc_id}/file")
+def uploaded_file(doc_id: str, knowledge_base_id: str, db=Depends(get_db)):
+    record = db.document_uploads.find_one({"_id":doc_id,"knowledge_base_id":knowledge_base_id,"status":"stored"})
+    if not record:
+        raise HTTPException(404,"Document not found")
+    try:
+        with closing(s3_client(dotenv_values(BASE / ".env"))) as s3:
+            url = s3.generate_presigned_url("get_object", Params={"Bucket":record["bucket"],"Key":record["storage_key"],"ResponseContentType":"application/pdf","ResponseContentDisposition":"inline"}, ExpiresIn=900)
+        return RedirectResponse(url, headers={"Cache-Control":"no-store"})
+    except Exception:
+        log.exception("Uploaded PDF link failed")
+        raise HTTPException(502,"PDF storage unavailable")
