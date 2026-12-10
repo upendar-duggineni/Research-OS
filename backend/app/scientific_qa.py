@@ -22,6 +22,27 @@ def assemble(records):
                 "title":c["publication_title"],"filename":c["filename"],"page":c["page_start"]}
     return list(sources.values())
 
+def verify_or_repair(question, claim, quote, source, call, rules, trace):
+    """One repair attempt; never accept a quote absent from the original source."""
+    for attempt in range(2):
+        if isinstance(claim, str) and claim.strip() and quote_matches(quote, source["text"]):
+            verdict = call(rules+"Judge entailment using ONLY the supplied quotation. The question is for relevance only, not evidence. Every detail of the claim must be explicitly supported; a directly relevant claim need not answer the entire question. Return JSON with supported boolean and reason string.",
+                {"question":question,"claim":claim,"quote":quote})
+            trace("semantic_verification",claim=claim,attempt=attempt,verdict=verdict)
+            if isinstance(verdict,dict) and verdict.get("supported") is True:
+                return {"claim":claim,"quote":quote}
+            reason = verdict.get("reason","semantic rejection") if isinstance(verdict,dict) else "invalid verdict"
+        else:
+            reason = "invalid claim or quotation not found in source"
+        if attempt == 0:
+            repaired = call(rules+"Repair the claim using only the original source. Remove unsupported details or select a longer contiguous verbatim quotation that supports every detail. Preserve scientific scope and qualifiers; do not add new findings. Return JSON with claim and quote strings, or empty strings if impossible.",
+                {"question":question,"claim":claim,"quote":quote,"reason":reason,"source":source["text"]})
+            if not isinstance(repaired,dict):
+                return None
+            claim,quote = repaired.get("claim"),repaired.get("quote")
+            trace("claim_repair",claim=claim,quote=quote,reason=reason)
+    return None
+
 def ask(question, knowledge_base_id, document_ids=None, debug=False, use_agent=True):
     cfg = dotenv_values(Path(__file__).resolve().parents[1]/".env")
     provider = (cfg.get("LLM_PROVIDER") or "gemini").lower()
@@ -95,15 +116,11 @@ def ask(question, knowledge_base_id, document_ids=None, debug=False, use_agent=T
             trace("claim_rejected",reason="invalid_claim_or_source_id")
             continue
         source = selected[sid]
-        if not quote_matches(quote,source["text"]):
-            trace("quote_mismatch",source_id=sid,quote=quote,source_text=source["text"])
+        repaired = verify_or_repair(question,claim,quote,source,call,rules,trace)
+        if repaired is None:
+            trace("claim_rejected",reason="verification_or_repair_failed",claim=claim)
             continue
-        verdict = call(rules+"Independently assess whether the quotation alone fully entails the claim and the claim directly addresses the question. Check numerical values, direction, causality, uncertainty and population. Reject partial support. Return JSON object with supported boolean.",{"question":question,"claim":claim,"quote":quote,"context":source["text"]})
-        trace("semantic_verification",claim=claim,verdict=verdict)
-        if verdict.get("supported") is not True:
-            trace("claim_rejected",reason="semantic_rejection",claim=claim)
-            continue
-        verified.append({"claim":claim,"quote":quote,"citation":{k:source[k] for k in ("document_id","title","filename","page")},"source_id":sid})
+        verified.append(dict(repaired,citation={k:source[k] for k in ("document_id","title","filename","page")},source_id=sid))
     trace("verified_claims",accepted=len(verified),rejected=len(claims)-len(verified))
     if not verified: return abstain("no_verified_claims")
     coverage = call(rules+"Determine whether the verified claims together directly and sufficiently answer all essential parts of the question without unsupported inference. Return JSON object with complete boolean.",{"question":question,"claims":verified})
