@@ -38,7 +38,7 @@ function DocumentDashboard({kb}){
 }
 function App(){
  const [kb,setKb]=useState(''),[error,setError]=useState('');
- useEffect(()=>{request('/knowledge-bases').then(b=>{const target=b.find(x=>x.id===(import.meta.env.VITE_KNOWLEDGE_BASE_ID||'cardiovascular_kb_001'));if(!target)throw Error('Configured knowledge base not found');setKb(target.id)}).catch(e=>setError(e.message))},[]);
+ useEffect(()=>{request('/ingestion/initialize',{method:'POST'}).then(b=>setKb(b.id)).catch(e=>setError(e.message))},[]);
  return <main className="ingestion-shell"><div className="brand">ResearchOS <small>DOCUMENT PROCESSING</small></div>{error?<p role="alert">{error}</p>:kb?<DocumentDashboard kb={kb}/>:<p role="status">Connecting to research library…</p>}</main>
 }
 createRoot(document.getElementById('root')).render(<App/>);
