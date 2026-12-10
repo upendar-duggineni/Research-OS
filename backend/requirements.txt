@@ -8,3 +8,4 @@ python-dotenv
 defusedxml
 pytest
 httpx
+anthropic
