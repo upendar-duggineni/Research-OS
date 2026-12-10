@@ -128,7 +128,10 @@ def ask(question, knowledge_base_id, document_ids=None, debug=False, use_agent=T
         memory = None
         try:
             memory = VerifiedMemory(cfg)
-            trace("memory_write",stored=memory.store(result['claims'],knowledge_base_id,document_ids))
+            def equivalent(a,b,quote):
+                verdict = call(rules+"Are both claims scientifically equivalent in both directions, including population, numbers, qualifiers and causality? Return JSON with equivalent boolean.",{"a":a,"b":b,"quote":quote})
+                return isinstance(verdict,dict) and verdict.get("equivalent") is True
+            trace("memory_write",stored=memory.store(result['claims'],knowledge_base_id,document_ids,equivalent=equivalent if adaptive else None))
         except Exception as exc:
             trace("memory_write_failed",error=type(exc).__name__)
         finally:
