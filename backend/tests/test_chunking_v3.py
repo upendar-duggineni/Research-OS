@@ -29,3 +29,21 @@ def test_caption():
 def test_storage():
     r=run(para("BMPR2 expression was reduced."))
     assert estimate(r)["chunk_bytes_with_vectors"]>3072
+
+
+def test_bridge_short_prose():
+    r=run(para("Endothelial cells were cultured."),para("A","review"),para("The cells were treated with BMP4."))
+    assert len(r["parents"])==1
+    assert len(r["deferred"])==1
+    assert "deferred_gap_review" in r["parents"][0]["flags"]
+    assert not validate(r)
+
+def test_numeric_gap_not_bridged():
+    r=run(para("Endothelial cells were cultured."),para("n = 3","review"),para("The cells were treated with BMP4."))
+    assert len(r["parents"])==2
+    assert not validate(r)
+
+def test_caption_boundary_preserved():
+    r=run(para("Endothelial cells were cultured."),para("Fig 1. Cells.","caption"),para("The cells were treated with BMP4."))
+    assert len(r["parents"])==3
+    assert not validate(r)
