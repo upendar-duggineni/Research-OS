@@ -1,5 +1,6 @@
 from contextlib import closing
 import hashlib
+import os
 import logging
 import tempfile
 from pathlib import Path
@@ -19,13 +20,13 @@ def s3_client(cfg):
     return boto3.client("s3", **opts)
 
 def process_document(doc_id, kb):
-    cfg = dotenv_values(BASE / ".env")
+    cfg = {**dotenv_values(BASE / ".env"), **os.environ}
     with MongoClient(cfg["MONGO_URI"], serverSelectionTimeoutMS=10000) as client:
         db = client[cfg.get("MONGO_DB") or "researchos"]
         scope = {"_id":doc_id,"knowledge_base_id":kb}
         record = db.document_uploads.find_one_and_update(
             dict(scope, processing_status={"$in":["pending","failed"]}),
-            {"$set":{"processing_status":"extracting","embedded_chunks":0,"total_chunks":0,"error":None,"processing_version":"v3"}},
+            {"$set":{"processing_status":"extracting","embedded_chunks":0,"total_chunks":0,"error":None,"processing_version":cfg.get("CHUNKING_PROFILE","v3")}},
             return_document=ReturnDocument.AFTER)
         if not record:
             return
