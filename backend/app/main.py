@@ -5,19 +5,19 @@ import logging
 import os
 import secrets
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
-from fastapi import FastAPI, HTTPException, Depends, UploadFile, File, Form, BackgroundTasks
+from fastapi import FastAPI, HTTPException, Depends, Header, UploadFile, File, Form, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from dotenv import dotenv_values
-from pymongo import MongoClient
+from pymongo import MongoClient, ReturnDocument
 from .scientific_qa import ask
 from .s3_ingestion import process_document, s3_client
 from .document_upload import store_pdf, public_record, MAX_BYTES
 
 BASE = Path(__file__).resolve().parents[1]
 app = FastAPI(title="ResearchOS", version="0.4.0")
-app.add_middleware(CORSMiddleware, allow_origins=[x.strip() for x in os.getenv("CORS_ORIGINS","http://localhost:5173,http://127.0.0.1:5173").split(",") if x.strip()], allow_methods=["GET","POST"], allow_headers=["*"])
+app.add_middleware(CORSMiddleware, allow_origins=[x.strip() for x in os.getenv("CORS_ORIGINS","http://localhost:5173,http://127.0.0.1:5173").split(",") if x.strip()], allow_methods=["GET","POST","DELETE"], allow_headers=["*"])
 log = logging.getLogger(__name__)
 
 def load_config():
@@ -165,3 +165,35 @@ def uploaded_file(doc_id: str, knowledge_base_id: str, as_json: bool = False, db
     except Exception:
         log.exception("Uploaded PDF link failed")
         raise HTTPException(502,"PDF storage unavailable")
+
+@app.delete("/documents/{doc_id}", dependencies=[Depends(require_team)])
+def delete_document(doc_id: str, knowledge_base_id: str, x_admin_password: str = Header(default=""), db=Depends(get_db)):
+    cfg = load_config()
+    password = cfg.get("ADMIN_DELETE_PASSWORD")
+    if not password:
+        raise HTTPException(503, "Administrator deletion is not configured")
+    if not secrets.compare_digest(x_admin_password.encode(), password.encode()):
+        raise HTTPException(403, "Incorrect administrator password")
+    if cfg.get("INGESTION_MODE") != "worker":
+        raise HTTPException(409, "Deletion requires worker mode")
+    scope = {"_id": doc_id, "knowledge_base_id": knowledge_base_id}
+    # Atomic claim competes with the worker's pending/failed claim.
+    # A transaction prevents partial cleanup and concurrent deletion races.
+    with db.client.start_session() as session:
+        def cleanup(s):
+            record = db.document_uploads.find_one_and_update(
+                dict(scope, processing_status={"$in": ["pending", "failed", "ready"]}),
+                {"$set": {"processing_status": "deleting", "status": "deleting"}},
+                return_document=ReturnDocument.AFTER, session=s)
+            if not record:
+                if not db.document_uploads.find_one(scope, session=s):
+                    raise HTTPException(404, "Document not found")
+                raise HTTPException(409, "Document is processing; try again later")
+            related = {"document_id": doc_id, "knowledge_base_id": knowledge_base_id}
+            for name in ("chunks_v3", "sections_v3", "deferred_v3", "chunks_v2", "sections_v2", "pages_v2"):
+                db[name].delete_many(related, session=s)
+            for name in ("publications_v3", "publications_v2"):
+                db[name].delete_one(scope, session=s)
+            db.document_uploads.delete_one(scope, session=s)
+        session.with_transaction(cleanup)
+    return {"deleted": True, "original_pdf_retained": True}

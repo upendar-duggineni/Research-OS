@@ -19,6 +19,13 @@ function DocumentDashboard({kb}){
   tab.opener=null;
   try{const data=await request('/documents/'+encodeURIComponent(d.id)+'/file?knowledge_base_id='+encodeURIComponent(kb)+'&as_json=true');tab.location.replace(data.url)}catch(e){tab.close();setError(e.message)}
  }
+ async function remove(d){
+  if(!window.confirm('Remove '+d.filename+' and its chunks and embeddings from the shared library? The original S3 PDF will be retained.'))return;
+  const password=window.prompt('Enter administrator deletion password');
+  if(!password)return;
+  setBusy(true);setError('');setMessage('');
+  try{await request('/documents/'+encodeURIComponent(d.id)+'?knowledge_base_id='+encodeURIComponent(kb),{method:'DELETE',headers:{'X-Admin-Password':password}});setMessage(d.filename+' removed from the library.');await refresh()}catch(e){setError(e.message)}finally{setBusy(false)}
+ }
  async function process(d){try{await request('/documents/'+encodeURIComponent(d.id)+'/process?knowledge_base_id='+encodeURIComponent(kb),{method:'POST'});await refresh()}catch(e){setError(e.message)}}
  async function upload(e){
   e.preventDefault();if(!files.length||busy)return;
@@ -45,9 +52,9 @@ function DocumentDashboard({kb}){
  <div className="conversation"><h2>Total publication overview</h2><div className="publication-overview">{[['Total publications',records.length],['Completed',ready],['Processing',processing],['Pending',pending],['Failed',failed],['Embeddings stored',totalEmbeddings]].map(([label,value])=><div className="overview-stat" key={label}><small>{label}</small><strong>{value.toLocaleString()}</strong></div>)}</div><form className="uploadpanel" onSubmit={upload}><h2>Upload research documents</h2><p>Choose PDF files to store in your research library. Maximum 25 MB per file.</p><input aria-label="Choose PDF files" type="file" accept=".pdf,application/pdf" multiple disabled={busy} onChange={e=>setFiles(Array.from(e.target.files))}/><button disabled={busy||!files.length||!kb}>{busy?'Uploading…':'Upload documents'}</button></form>
  {message&&<p role="status">{message}</p>}{error&&<p role="alert">{error}</p>}
  <h2>Uploaded documents ({records.length})</h2><p className="hint">New uploads are automatically extracted, chunked and embedded.</p>
- <div className="publication-table-wrap"><table className="publication-table"><thead><tr><th>Document name</th><th>S3 link</th><th>Chunks</th><th>Created on</th><th>Status</th></tr></thead><tbody>
- {records.map(d=><tr key={d.id}><td><strong>{d.filename}</strong><small>{d.pages} pages · {(d.size_bytes/1048576).toFixed(2)} MB</small></td><td><button type="button" onClick={()=>openPdf(d)}>Open PDF</button></td><td>{(d.total_chunks||0).toLocaleString()}{d.processing_status==='embedding'&&<small>{d.embedded_chunks||0} embedded</small>}</td><td>{new Date(d.uploaded_at).toLocaleString()}</td><td><span className={'ingestion-status status-'+d.processing_status}>{({pending:'Awaiting processing',extracting:'Extracting PDF text',chunking:'Creating research chunks',embedding:'Generating embeddings',ready:'Completed',failed:'Failed'})[d.processing_status]||d.processing_status}</span>{d.processing_status==='embedding'&&<progress max={d.total_chunks||1} value={d.embedded_chunks||0}/>}{d.error&&<small role="alert">{d.error}</small>}{['pending','failed'].includes(d.processing_status)&&<button type="button" onClick={()=>process(d)}>{d.processing_status==='failed'?'Retry processing':'Start processing'}</button>}</td></tr>)}
- {!records.length&&<tr><td colSpan={5}>No uploaded documents yet.</td></tr>}</tbody></table></div></div></section>
+ <div className="publication-table-wrap"><table className="publication-table"><thead><tr><th>Document name</th><th>S3 link</th><th>Chunks</th><th>Created on</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+ {records.map(d=><tr key={d.id}><td><strong>{d.filename}</strong><small>{d.pages} pages · {(d.size_bytes/1048576).toFixed(2)} MB</small></td><td><button type="button" onClick={()=>openPdf(d)}>Open PDF</button></td><td>{(d.total_chunks||0).toLocaleString()}{d.processing_status==='embedding'&&<small>{d.embedded_chunks||0} embedded</small>}</td><td>{new Date(d.uploaded_at).toLocaleString()}</td><td><span className={'ingestion-status status-'+d.processing_status}>{({pending:'Awaiting processing',extracting:'Extracting PDF text',chunking:'Creating research chunks',embedding:'Generating embeddings',ready:'Completed',failed:'Failed'})[d.processing_status]||d.processing_status}</span>{d.processing_status==='embedding'&&<progress max={d.total_chunks||1} value={d.embedded_chunks||0}/>}{d.error&&<small role="alert">{d.error}</small>}{['pending','failed'].includes(d.processing_status)&&<button type="button" onClick={()=>process(d)}>{d.processing_status==='failed'?'Retry processing':'Start processing'}</button>}</td><td><button type="button" disabled={busy||!['pending','failed','ready'].includes(d.processing_status)} onClick={()=>remove(d)}>Delete PDF</button></td></tr>)}
+ {!records.length&&<tr><td colSpan={6}>No uploaded documents yet.</td></tr>}</tbody></table></div></div></section>
 }
 function App(){
  const [kb,setKb]=useState(''),[error,setError]=useState(''),[password,setPassword]=useState('');
