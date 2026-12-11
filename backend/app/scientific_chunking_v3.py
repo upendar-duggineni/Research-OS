@@ -40,13 +40,13 @@ def build_chunks(document, document_id=None):
                 following = paragraphs[i+1] if i+1<len(paragraphs) else None
                 pages = lambda q: {s["page"] for s in q["sources"]}
                 bridge = (run and following and following["kind"]=="body"
-                          and len(p["text"].split())<=3 and not re.search(r"\\d|[=<>%≤≥]",p["text"])
+                          and len(p["text"].split())<=3 and not re.search(r"\d|[=<>%≤≥]",p["text"])
                           and bool(pages(run[-1]) & pages(p) & pages(following))
                           and sum(len(q["text"].split()) for q in run)<120)
                 if bridge:
                     run[-1] = dict(run[-1],flags=sorted(set(run[-1].get("flags",[])+["deferred_gap_review"])))
                 elif run: runs.append(run); run=[]
-            elif p["kind"]=="caption":
+            elif p["kind"] in {"caption","table"}:
                 if run: runs.append(run); run=[]
                 runs.append([p])
             else:
@@ -83,8 +83,8 @@ def build_chunks(document, document_id=None):
                     seen.add(key)
                     refs,flags = provenance(a+x,a+y)
                     chunks.append({"id":f"{pid}:{kind}:{x}:{y}","parent_id":pid,"document_id":document_id,"section":heading,"kind":kind,"text":value,"start":x,"end":y,"sources":refs,"flags":flags,"version":VERSION})
-                if run[0]["kind"]=="caption" and len(body.split())<=250:
-                    add("caption",0,len(body))
+                if run[0]["kind"] in {"caption","table"} and len(body.split())<=250:
+                    add(run[0]["kind"],0,len(body))
                 else:
                     for x,y in spans(body,180,250,120):
                         add("child",x,y)
