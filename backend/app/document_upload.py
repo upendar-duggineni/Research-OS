@@ -1,4 +1,6 @@
 import hashlib
+import os
+from contextlib import closing
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
@@ -25,7 +27,7 @@ def store_pdf(db, kb, filename, data):
             pages = len(pdf)
     except Exception:
         raise HTTPException(422, "Invalid or password-protected PDF")
-    cfg = dotenv_values(Path(__file__).resolve().parents[1] / ".env")
+    cfg = {**dotenv_values(Path(__file__).resolve().parents[1] / ".env"), **os.environ}
     bucket = cfg.get("S3_BUCKET_NAME")
     if not bucket:
         raise HTTPException(503, "S3 bucket is not configured")
@@ -40,8 +42,8 @@ def store_pdf(db, kb, filename, data):
         if cfg.get(env):
             options[arg] = cfg[env]
     try:
-        s3 = boto3.client("s3", **options)
-        s3.put_object(Bucket=bucket, Key=key, Body=data, ContentType="application/pdf", ServerSideEncryption="AES256")
+        with closing(boto3.client("s3", **options)) as s3:
+            s3.put_object(Bucket=bucket, Key=key, Body=data, ContentType="application/pdf", ServerSideEncryption="AES256")
         record = {"_id":doc_id, "knowledge_base_id":kb, "filename":filename,
                   "file_hash":digest, "size_bytes":len(data), "pages":pages,
                   "storage_provider":"s3", "bucket":bucket, "storage_key":key,
