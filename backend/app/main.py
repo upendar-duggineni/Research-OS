@@ -151,13 +151,16 @@ def initialize_ingestion(db=Depends(get_db)):
     return {"id":kb}
 
 @app.get("/documents/{doc_id}/file", dependencies=[Depends(require_team)])
-def uploaded_file(doc_id: str, knowledge_base_id: str, db=Depends(get_db)):
+def uploaded_file(doc_id: str, knowledge_base_id: str, as_json: bool = False, db=Depends(get_db)):
     record = db.document_uploads.find_one({"_id":doc_id,"knowledge_base_id":knowledge_base_id,"status":"stored"})
     if not record:
         raise HTTPException(404,"Document not found")
     try:
         with closing(s3_client(load_config())) as s3:
             url = s3.generate_presigned_url("get_object", Params={"Bucket":record["bucket"],"Key":record["storage_key"],"ResponseContentType":"application/pdf","ResponseContentDisposition":"inline"}, ExpiresIn=900)
+        if as_json:
+            from fastapi.responses import JSONResponse
+            return JSONResponse({"url":url},headers={"Cache-Control":"no-store"})
         return RedirectResponse(url, headers={"Cache-Control":"no-store"})
     except Exception:
         log.exception("Uploaded PDF link failed")
