@@ -13,7 +13,12 @@ function DocumentDashboard({kb}){
  const [files,setFiles]=useState([]),[records,setRecords]=useState([]),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('');
  const refresh=()=>request('/documents?knowledge_base_id='+encodeURIComponent(kb)).then(setRecords);
  useEffect(()=>{if(!kb)return;let active=true;const poll=()=>request('/documents?knowledge_base_id='+encodeURIComponent(kb)).then(d=>{if(active)setRecords(d)}).catch(e=>{if(active)setError(e.message)});poll();const timer=setInterval(poll,3000);return()=>{active=false;clearInterval(timer)}},[kb]);
- async function openPdf(d){try{const data=await request('/documents/'+encodeURIComponent(d.id)+'/file?knowledge_base_id='+encodeURIComponent(kb)+'&as_json=true');window.location.assign(data.url)}catch(e){setError(e.message)}}
+ async function openPdf(d){
+  const tab=window.open('about:blank','_blank');
+  if(!tab){setError('Allow pop-ups for ResearchOS to open PDFs in a new tab.');return;}
+  tab.opener=null;
+  try{const data=await request('/documents/'+encodeURIComponent(d.id)+'/file?knowledge_base_id='+encodeURIComponent(kb)+'&as_json=true');tab.location.replace(data.url)}catch(e){tab.close();setError(e.message)}
+ }
  async function process(d){try{await request('/documents/'+encodeURIComponent(d.id)+'/process?knowledge_base_id='+encodeURIComponent(kb),{method:'POST'});await refresh()}catch(e){setError(e.message)}}
  async function upload(e){
   e.preventDefault();if(!files.length||busy)return;
