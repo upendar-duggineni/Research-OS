@@ -54,7 +54,7 @@ def ready_scope(kb):
             "embedding_model":cfg.get("GEMINI_EMBEDDING_MODEL") or "gemini-embedding-2",
             "embedding_dimensions":int(cfg.get("EMBEDDING_DIMENSIONS") or 768)}
 
-@app.get("/health")
+@app.api_route("/health", methods=["GET","HEAD"])
 def health():
     return {"status":"ok"}
 
