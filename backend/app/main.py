@@ -3,6 +3,8 @@ from pathlib import Path
 from typing import Literal
 import logging
 import os
+import secrets
+from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi import FastAPI, HTTPException, Depends, UploadFile, File, Form, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse
@@ -20,6 +22,18 @@ log = logging.getLogger(__name__)
 
 def load_config():
     return {**dotenv_values(BASE / ".env"), **os.environ}
+
+basic = HTTPBasic(auto_error=False)
+
+def require_team(credentials: HTTPBasicCredentials | None = Depends(basic)):
+    cfg = load_config()
+    password = cfg.get("TEAM_ACCESS_PASSWORD")
+    if not password:
+        if cfg.get("APP_ENV") == "production" or cfg.get("RENDER"):
+            raise HTTPException(503,"Team access is not configured")
+        return
+    if credentials is None or not secrets.compare_digest(credentials.username.encode(),b"researchos") or not secrets.compare_digest(credentials.password.encode(),password.encode()):
+        raise HTTPException(401,"Team authentication required",headers={"WWW-Authenticate":"Basic"})
 
 def enqueue(db, record, kb, background_tasks):
     if load_config().get("INGESTION_MODE") == "worker":
@@ -44,19 +58,19 @@ def ready_scope(kb):
 def health():
     return {"status":"ok"}
 
-@app.get("/knowledge-bases")
+@app.get("/knowledge-bases", dependencies=[Depends(require_team)])
 def knowledge_bases(db=Depends(get_db)):
     return [{"id":k["_id"],"name":k.get("name",k["_id"]),
              "publication_count":db.publications_v2.count_documents(ready_scope(k["_id"]))}
             for k in db.knowledge_bases.find().sort("name",1)]
 
-@app.get("/publications")
+@app.get("/publications", dependencies=[Depends(require_team)])
 def publications(knowledge_base_id: str, db=Depends(get_db)):
     return [{"id":p["_id"],"title":p.get("title") or p["filename"],
              "filename":p["filename"],"pages":p["pages"],"chunk_count":p.get("chunk_count",0)}
             for p in db.publications_v2.find(ready_scope(knowledge_base_id)).sort("filename",1)]
 
-@app.get("/publications/{doc_id}/file")
+@app.get("/publications/{doc_id}/file", dependencies=[Depends(require_team)])
 def original(doc_id: str, knowledge_base_id: str, db=Depends(get_db)):
     p = db.publications_v2.find_one(dict(ready_scope(knowledge_base_id),_id=doc_id))
     if not p:
@@ -81,7 +95,7 @@ class Question(BaseModel):
     document_ids: list[str] | None = Field(default=None,max_length=200)
     mode: Literal["hybrid","memory","adaptive"] = "hybrid"
 
-@app.post("/chat")
+@app.post("/chat", dependencies=[Depends(require_team)])
 def chat(body: Question, db=Depends(get_db)):
     question = body.question.strip()
     if not question:
@@ -101,7 +115,7 @@ def chat(body: Question, db=Depends(get_db)):
         log.exception("Scientific QA failed")
         raise HTTPException(502,"Question answering failed; check backend configuration and provider availability")
 
-@app.post("/documents/upload")
+@app.post("/documents/upload", dependencies=[Depends(require_team)])
 def upload_document(background_tasks: BackgroundTasks, knowledge_base_id: str = Form(...), file: UploadFile = File(...), db=Depends(get_db)):
     try:
         data = file.file.read(MAX_BYTES + 1)
@@ -114,13 +128,13 @@ def upload_document(background_tasks: BackgroundTasks, knowledge_base_id: str = 
     finally:
         file.file.close()
 
-@app.get("/documents")
+@app.get("/documents", dependencies=[Depends(require_team)])
 def uploaded_documents(knowledge_base_id: str, db=Depends(get_db)):
     if not db.knowledge_bases.find_one({"_id":knowledge_base_id}):
         raise HTTPException(404,"Knowledge base not found")
     return [public_record(d) for d in db.document_uploads.find({"knowledge_base_id":knowledge_base_id}).sort("uploaded_at",-1)]
 
-@app.post("/documents/{doc_id}/process")
+@app.post("/documents/{doc_id}/process", dependencies=[Depends(require_team)])
 def retry_document(doc_id: str, knowledge_base_id: str, background_tasks: BackgroundTasks, db=Depends(get_db)):
     record = db.document_uploads.find_one({"_id":doc_id,"knowledge_base_id":knowledge_base_id})
     if not record:
@@ -129,14 +143,14 @@ def retry_document(doc_id: str, knowledge_base_id: str, background_tasks: Backgr
         enqueue(db,public_record(record),knowledge_base_id,background_tasks)
     return public_record(record)
 
-@app.post("/ingestion/initialize")
+@app.post("/ingestion/initialize", dependencies=[Depends(require_team)])
 def initialize_ingestion(db=Depends(get_db)):
     cfg = load_config()
     kb = cfg.get("KNOWLEDGE_BASE_ID") or "research_kb"
     db.knowledge_bases.update_one({"_id":kb},{"$setOnInsert":{"name":"Research Library"}},upsert=True)
     return {"id":kb}
 
-@app.get("/documents/{doc_id}/file")
+@app.get("/documents/{doc_id}/file", dependencies=[Depends(require_team)])
 def uploaded_file(doc_id: str, knowledge_base_id: str, db=Depends(get_db)):
     record = db.document_uploads.find_one({"_id":doc_id,"knowledge_base_id":knowledge_base_id,"status":"stored"})
     if not record:
