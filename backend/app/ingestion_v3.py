@@ -8,13 +8,14 @@ from google.genai import types
 from app.scientific_extraction_v31 import extract_pdf
 from app.scientific_structure_v3 import reconstruct
 from app.scientific_preparation_v3 import prepare
-from app.scientific_chunking_v3 import build_chunks, VERSION
+from app.scientific_chunking_v3 import build_chunks, VERSION, OPT_VERSION
 from app.chunk_quality_v3 import validate, estimate
 
 def ingest(db,cfg,path,record,doc,kb,progress):
     digest=record["file_hash"]
     extracted=extract_pdf(path)
-    result=build_chunks(prepare(reconstruct(extracted)),doc)
+    optimized=cfg.get("CHUNKING_PROFILE","v3")=="v31"
+    result=build_chunks(prepare(reconstruct(extracted)),doc,optimized=optimized)
     errors=validate(result)
     if errors or not result["chunks"]:
         raise ValueError(errors or "No extractable evidence")
@@ -25,7 +26,7 @@ def ingest(db,cfg,path,record,doc,kb,progress):
     meta=extracted.get("metadata") or {}
     title=meta.get("title") or Path(record["filename"]).stem
     scope={"document_id":doc,"knowledge_base_id":kb}
-    pub={"_id":doc,**scope,"filename":record["filename"],"title":title,"authors":meta.get("author"),"file_hash":digest,"pages":len(extracted["pages"]),"chunking_version":VERSION,"embedding_model":model,"embedding_dimensions":dims,"status":"processing","storage_provider":"s3","bucket":record["bucket"],"storage_key":record["storage_key"]}
+    pub={"_id":doc,**scope,"filename":record["filename"],"title":title,"authors":meta.get("author"),"file_hash":digest,"pages":len(extracted["pages"]),"chunking_version":result["version"],"embedding_model":model,"embedding_dimensions":dims,"status":"processing","storage_provider":"s3","bucket":record["bucket"],"storage_key":record["storage_key"]}
     db.publications_v3.replace_one({"_id":doc},pub,upsert=True)
     progress(processing_status="embedding",total_chunks=len(result["chunks"]))
     ai=None
