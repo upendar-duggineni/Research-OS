@@ -10,6 +10,7 @@ from app.scientific_structure_v3 import reconstruct
 from app.scientific_preparation_v3 import prepare
 from app.scientific_chunking_v3 import build_chunks, VERSION, OPT_VERSION
 from app.chunk_quality_v3 import validate, estimate
+from app.storage_budget import check_budget
 
 def ingest(db,cfg,path,record,doc,kb,progress):
     digest=record["file_hash"]
@@ -27,6 +28,7 @@ def ingest(db,cfg,path,record,doc,kb,progress):
     title=meta.get("title") or Path(record["filename"]).stem
     scope={"document_id":doc,"knowledge_base_id":kb}
     pub={"_id":doc,**scope,"filename":record["filename"],"title":title,"authors":meta.get("author"),"file_hash":digest,"pages":len(extracted["pages"]),"chunking_version":result["version"],"embedding_model":model,"embedding_dimensions":dims,"status":"processing","storage_provider":"s3","bucket":record["bucket"],"storage_key":record["storage_key"]}
+    check_budget(db,cfg,result,scope,pub)
     db.publications_v3.replace_one({"_id":doc},pub,upsert=True)
     progress(processing_status="embedding",total_chunks=len(result["chunks"]))
     ai=None
