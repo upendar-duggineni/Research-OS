@@ -15,7 +15,7 @@ from .document_upload import store_pdf, public_record, MAX_BYTES
 
 BASE = Path(__file__).resolve().parents[1]
 app = FastAPI(title="ResearchOS", version="0.4.0")
-app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173","http://127.0.0.1:5173"], allow_methods=["GET","POST"], allow_headers=["*"])
+app.add_middleware(CORSMiddleware, allow_origins=[x.strip() for x in os.getenv("CORS_ORIGINS","http://localhost:5173,http://127.0.0.1:5173").split(",") if x.strip()], allow_methods=["GET","POST"], allow_headers=["*"])
 log = logging.getLogger(__name__)
 
 def load_config():
