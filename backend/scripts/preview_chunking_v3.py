@@ -8,6 +8,7 @@ from app.scientific_structure_v3 import reconstruct
 from app.scientific_chunking_v3 import build_chunks
 from app.chunk_quality_v3 import validate, estimate
 from app.scientific_preparation_v3 import prepare, coverage
+from app.scientific_tables_v3 import extract_tables
 
 def main():
     p=argparse.ArgumentParser()
@@ -22,9 +23,12 @@ def main():
     for i,path in enumerate(paths,1):
         extracted=extract_pdf(path)
         structured=prepare(reconstruct(extracted))
+        tables,warnings=extract_tables(path)
+        structured["sections"].extend(tables)
         result=build_chunks(structured,hashlib.sha256(path.read_bytes()).hexdigest())
         errors=validate(result)
         row={"filename":path.name,"pages":len(extracted["pages"]),"parents":len(result["parents"]),"chunks":len(result["chunks"]),"types":dict(Counter(c["kind"] for c in result["chunks"])),"deferred":len(result["deferred"]),"errors":errors,**estimate(result),**coverage(structured,result),**structured['preparation']}
+        row["table_warnings"]=warnings
         rows.append(row)
         (a.output/f"{i:02d}_{path.stem}.chunks.json").write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding="utf-8")
         print(json.dumps(row))
